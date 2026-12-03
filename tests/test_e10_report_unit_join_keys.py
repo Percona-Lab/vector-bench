@@ -1112,7 +1112,11 @@ class TestEveryOpsUnitTableSpellsTheUnitColumnsTheSameWay:
     #: storage) -- so it names all four axes like every other unit table.
     #: 10 -> 11: §7's "What limited throughput" table (`_limiter_table`), one
     #: row per concurrency point, so the same four axes and the client count.
-    OPS_UNIT_TABLE_COUNT = 11
+    #: 11 -> 12: §10's "Points not paired because the builds differ"
+    #: (`_unpaired_efc_section`), one row per ops build that every axis but
+    #: `ef_construction` paired with a recall curve -- so the unit's four
+    #: axes, like every other unit table.
+    OPS_UNIT_TABLE_COUNT = 12
 
     def test_every_ops_unit_header_names_every_axis(self):
         """The header side of `ops_unit`, over the FILE rather than a list.

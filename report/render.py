@@ -3575,6 +3575,50 @@ CROSSCHECK_UNMATCHED_AXIS_MARK = "°"
 CROSSCHECK_FAIL_MARK = "✗"
 
 
+def _unpaired_efc_section(unpaired: List[Dict[str, Any]]) -> str:
+    """Points every other axis paired and `ef_construction` kept apart.
+
+    One row per build, with its `ef_search` values joined, so a sweep does
+    not print seven near-identical lines.
+    """
+    def efc(values):
+        return ", ".join("not recorded" if v is None else str(v)
+                         for v in values) or "—"
+
+    groups: Dict[tuple, List[Any]] = {}
+    for row in unpaired:
+        key = (row.get("engine"), row.get("dataset"),
+               row.get("resource_pass"), row.get("m"),
+               row.get("build_mode"), row.get("storage_engine"),
+               tuple(row.get("ann_ef_construction") or ()),
+               tuple(row.get("ops_ef_construction") or ()))
+        groups.setdefault(key, []).append(row.get("ef_search"))
+    rows = [[_label(engine or "?"), str(dataset or "?"),
+             str(rpass or "—"), str(m if m is not None else "—"),
+             str(build_mode or "—"), str(storage or "—"),
+             ", ".join(str(e) for e in sorted(
+                 x for x in efs if x is not None)) or "—",
+             efc(ann), efc(ops)]
+            for (engine, dataset, rpass, m, build_mode, storage, ann, ops),
+            efs
+            in sorted(groups.items(), key=lambda kv: str(kv[0]))]
+    return (
+        "\n#### Points not paired because the builds differ\n\n"
+        + _md_table(["Engine", "Dataset", "Pass", "M", "Build mode", "Storage",
+                     "ef_search", "ef_construction (ann)",
+                     "ef_construction (ops)"], rows)
+        + "\n_Every other matched axis agreed here. Either the ops build's "
+        "`ef_construction` is not among the recall curves' (both sides "
+        "declare one and they differ, as when the ops pass builds efC=200 "
+        "and the sweep measured only 400 and 800), or it is not recorded on "
+        "the ops side while the recall sweep offers several — Valkey's ops "
+        "pass leaves it to the server default. Either way no curve is the "
+        "same index, so none is compared: the recalls in these rows were "
+        "never set against each other, and nothing here says whether the two "
+        "paths agree._\n"
+    )
+
+
 def _consistency_section(summary: Dict[str, Any]) -> str:
     """PR 5 §5.2 item 3's "Consistency checks" section.
 
@@ -3729,7 +3773,9 @@ def _consistency_section(summary: Dict[str, Any]) -> str:
             f"for, which is a result about this framework and not about the "
             f"engine._\n"
             f"\n_Matched on engine, dataset, resource pass, M, `ef_search`, "
-            f"quantization and build mode. **Not** on storage engine: the ops "
+            f"quantization and build mode, and on `ef_construction` wherever "
+            f"both paths declare one, so an ops build is never set against "
+            f"another build's recall curve. **Not** on storage engine: the ops "
             f"harness stamps `InnoDB` on every engine from its own default "
             f"while the ann modules report `heap`, `memory` and `wiredTiger`, "
             f"so requiring equality there would empty this table for three of "
@@ -3777,8 +3823,14 @@ def _consistency_section(summary: Dict[str, Any]) -> str:
                 "M and no pair formed anyway, which means one of the other "
                 "matched axes — resource pass, `ef_search`, quantization, "
                 "build mode — disagrees between the two paths for a reason "
-                "the records do not explain._\n"
+                "the records do not explain. `ef_construction` is the "
+                "exception: the next table lists every point it alone kept "
+                "apart._\n"
             )
+
+    unpaired = consistency.get("unpaired_ef_construction") or []
+    if unpaired:
+        parts.append(_unpaired_efc_section(unpaired))
 
     if inversions:
         parts.append("\n#### Throughput order that differs between the two "
