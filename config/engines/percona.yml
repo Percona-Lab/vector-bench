@@ -382,7 +382,9 @@ server:
     - --innodb-flush-method=O_DIRECT
     - --skip-log-bin
     # performance_schema OFF in the tuned pass, for every MySQL-family
-    # engine. It is ON by default on this server line and OFF on MariaDB,
+    # engine built with it -- the MariaDB images leave the plugin out, take
+    # no such flag and exit 7 if given one (best-of-both-20261124 lost every
+    # MariaDB unit that way). It is ON by default on this server line and OFF on MariaDB,
     # so until 2026-11-24 the tuned pass charged its timers to Percona,
     # AliSQL, MyVector and VillageSQL and to no MariaDB: efc-matched-20261119
     # found the same default difference in the normalized pass, where it

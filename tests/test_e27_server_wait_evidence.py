@@ -52,9 +52,15 @@ from report import limiters                                        # noqa: E402
 from report import render                                          # noqa: E402
 from tests.fake_driver import (K, FakeDriver, index_spec,           # noqa: E402
                                loaded_driver, tiny_dataset)
+from tests.test_e34_perfschema_build import (                       # noqa: E402
+    built_without_perfschema)
 
 MYSQL_FAMILY = ("mariadb", "mariadb123", "alisql", "percona", "myvector",
                 "villagesql")
+#: The MariaDB images are built without performance_schema, so they declare
+#: no instruments and take no flag (tests/test_e34_perfschema_build.py).
+NO_PERFSCHEMA = tuple(e for e in MYSQL_FAMILY if built_without_perfschema(e))
+INSTRUMENTED = tuple(e for e in MYSQL_FAMILY if e not in NO_PERFSCHEMA)
 
 
 # ---------------------------------------------------------------------------
@@ -443,7 +449,7 @@ class TestWaitInstruments:
             config_mod.ops_wait_instruments(
                 {"ops": {"server_wait_instruments": "false"}})
 
-    @pytest.mark.parametrize("engine", MYSQL_FAMILY)
+    @pytest.mark.parametrize("engine", INSTRUMENTED)
     def test_on_renders_the_flags_and_off_renders_none(self, engine,
                                                        resolved):
         cfg = config_mod.load_engine(engine)
@@ -456,7 +462,7 @@ class TestWaitInstruments:
         assert any("wait/synch/mutex/" in f for f in flags)
         assert any("wait/synch/rwlock/" in f for f in flags)
 
-    @pytest.mark.parametrize("engine", MYSQL_FAMILY)
+    @pytest.mark.parametrize("engine", INSTRUMENTED)
     def test_engines_resolved_records_it_only_when_on(self, engine,
                                                       resolved):
         """Off: the entry is the pre-feature entry, byte for byte, so a
@@ -475,12 +481,14 @@ class TestWaitInstruments:
         assert block["enabled"] is True and block["applies_to"] == ["ops"]
         assert block["flags"] == config_mod.engine_wait_instruments(cfg)
 
-    def test_an_engine_without_instruments_records_nothing(self, resolved):
-        cfg = config_mod.load_engine("pgvector")
+    @pytest.mark.parametrize("engine", ("pgvector",) + NO_PERFSCHEMA)
+    def test_an_engine_without_instruments_records_nothing(self, engine,
+                                                           resolved):
+        cfg = config_mod.load_engine(engine)
         off = config_mod.engine_resolution(cfg, "normalized",
-                                           resolved["pgvector"])
+                                           resolved[engine])
         on = config_mod.engine_resolution(cfg, "normalized",
-                                          resolved["pgvector"],
+                                          resolved[engine],
                                           wait_instruments=True)
         assert on == off
 

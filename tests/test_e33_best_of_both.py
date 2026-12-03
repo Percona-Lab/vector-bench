@@ -24,11 +24,19 @@ from orchestrator.config import (load_profile, load_resources,  # noqa: E402
                                  merge_resource_overrides)
 from orchestrator.reference_build import (  # noqa: E402
     ops_build_problems, reference_build_problem)
+from tests.test_e34_perfschema_build import (  # noqa: E402
+    built_without_perfschema)
 
 PROFILE = "best-of-both"
 ENGINES = ("percona", "mariadb123")
 MYSQL_FAMILY = ("mariadb", "mariadb123", "alisql", "percona", "myvector",
                 "villagesql", "villagesql84")
+#: The engines that can be handed performance_schema flags at all. The
+#: MariaDB images leave the plugin out of the build, and a server rejects an
+#: option it does not have -- tests/test_e34_perfschema_build.py holds them
+#: to that instead.
+PERFSCHEMA_BUILT = tuple(e for e in MYSQL_FAMILY
+                         if not built_without_perfschema(e))
 
 
 def _resources(pass_name="tuned"):
@@ -158,13 +166,13 @@ class TestPerformanceSchemaInTheTunedPass:
                                                 info)
                 for e in MYSQL_FAMILY}
 
-    @pytest.mark.parametrize("engine", MYSQL_FAMILY)
+    @pytest.mark.parametrize("engine", PERFSCHEMA_BUILT)
     def test_off_for_every_mysql_family_engine(self, engine, resolved):
         args = config_mod.server_args(config_mod.load_engine(engine), "tuned",
                                       resolved[engine])
         assert "--performance-schema=OFF" in args
 
-    @pytest.mark.parametrize("engine", MYSQL_FAMILY)
+    @pytest.mark.parametrize("engine", PERFSCHEMA_BUILT)
     def test_the_opt_in_wait_instruments_still_switch_it_on(self, engine,
                                                              resolved):
         """The server keeps the last value of a repeated option, so ON must

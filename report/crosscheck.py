@@ -351,9 +351,10 @@ def _append_crosscheck_row(matches: List[Dict[str, Any]],
         "passed": delta <= tolerance,
         "qps_ann": ann_rec.get("qps"),
         "qps_ops": ops_rec.get("qps"),
-        # How many candidates each side offered for this key. More than one
-        # means several records keyed identically: every one of them gets its
-        # own row, and this says how many that was.
+        # How many records on each side this one was paired with, after the
+        # build-effort rule (`same_build_effort`). More than one means several
+        # records keyed identically and of one build: every one of them gets
+        # its own row, and this says how many that was.
         "ann_candidates": ann_candidates,
         "ops_candidates": ops_candidates,
         "ops_build_mode": declared_build_mode,
@@ -363,6 +364,51 @@ def _append_crosscheck_row(matches: List[Dict[str, Any]],
         "build_mode_axis_dropped": (named["build_mode"] is None
                                     and declared_build_mode is not None),
     })
+
+
+def _declared_efc(record: Dict[str, Any]) -> Optional[int]:
+    """A record's `ef_construction` as an int, or None where it declares none
+    -- or something unreadable, which is treated as undeclared rather than
+    crashing report generation at the end of a run."""
+    value = record.get("ef_construction")
+    try:
+        return None if value is None else int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def same_build_effort(ann_rec: Dict[str, Any], ops_rec: Dict[str, Any],
+                      ann_values: frozenset = frozenset(),
+                      ops_values: frozenset = frozenset()) -> bool:
+    """Whether two records keyed alike can describe one index.
+
+    Not in `CROSSCHECK_KEY_FIELDS`, because the key is exact and this axis is
+    declared unevenly. Where both records declare a value they must be
+    equal: without that, best-of-both-20261124 set Percona's one calibrated
+    build (M=32 efC=200) against its efC 400 and 800 recall curves too --
+    six rows, four comparing two different indexes, all marked as agreeing.
+
+    Where one side declares none, it matches only if the OTHER side offers
+    at most one value at this key (`ann_values` / `ops_values`, the declared
+    values among the key's candidates). MHNSW, VIDX and MongoDB have no knob
+    and declare none on either path, so they always pair. Valkey's ops pass
+    leaves the value to the server default and stamps None while the tuned
+    pass sweeps 64/200/400 on the ann side: a wildcard there would pair one
+    ops build with three curves, so with several candidates and nothing to
+    choose by, it pairs with none and `consistency_checks` lists the key.
+    """
+    a, o = _declared_efc(ann_rec), _declared_efc(ops_rec)
+    if a is not None and o is not None:
+        return a == o
+    if a is None and o is None:
+        return True
+    other = ops_values if a is None else ann_values
+    return len(other) <= 1
+
+
+def _efc_list(rows: List[Dict[str, Any]]) -> List[Optional[int]]:
+    values = {_declared_efc(r) for r in rows}
+    return sorted(values, key=lambda v: (v is not None, v or 0))
 
 
 def consistency_checks(records: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -406,6 +452,7 @@ def consistency_checks(records: List[Dict[str, Any]]) -> Dict[str, Any]:
     ann_by_key, ops_by_key = grouped(ann), grouped(ops)
 
     matches: List[Dict[str, Any]] = []
+    unpaired: List[Dict[str, Any]] = []
     for key in sorted(set(ann_by_key) & set(ops_by_key), key=str):
         named = dict(zip(CROSSCHECK_KEY_FIELDS, key))
         ann_storages, ops_storages = ann_by_key[key], ops_by_key[key]
@@ -426,10 +473,30 @@ def consistency_checks(records: List[Dict[str, Any]]) -> Dict[str, Any]:
             # The product is bounded in practice by `summary["duplicate_ann"]`
             # being empty: a second ann record for one configuration is
             # already reported as reading more than one measurement tree.
-            for ann_rec, ops_rec in [(a, o) for a in ann_rows
-                                     for o in ops_rows]:
-                _append_crosscheck_row(matches, named, storage, ann_rec,
-                                       ops_rec, len(ann_rows), len(ops_rows))
+            ann_values = frozenset(v for v in map(_declared_efc, ann_rows)
+                                   if v is not None)
+            ops_values = frozenset(v for v in map(_declared_efc, ops_rows)
+                                   if v is not None)
+            pairs = [(a, o) for a in ann_rows for o in ops_rows
+                     if same_build_effort(a, o, ann_values, ops_values)]
+            if not pairs:
+                # Every other axis agreed and no build did. Listed, so the
+                # table's missing rows are explained rather than silent --
+                # coverage is per (engine, dataset) and reads "matched" on
+                # the strength of any other M.
+                unpaired.append({
+                    **named, "storage_engine": storage,
+                    "ann_ef_construction": _efc_list(ann_rows),
+                    "ops_ef_construction": _efc_list(ops_rows),
+                })
+            # The counts are of the candidates each record was actually
+            # paired with, after the build-effort rule above -- not of every
+            # record the key offered.
+            for ann_rec, ops_rec in pairs:
+                _append_crosscheck_row(
+                    matches, named, storage, ann_rec, ops_rec,
+                    sum(1 for a, o in pairs if o is ops_rec),
+                    sum(1 for a, o in pairs if a is ann_rec))
 
     # Coverage, per (engine, dataset), so an empty `matches` says WHY.
     def m_values(rows):
@@ -473,6 +540,7 @@ def consistency_checks(records: List[Dict[str, Any]]) -> Dict[str, Any]:
             str(row["dataset"]), str(row["engine"]), row["m"] or 0,
             row["ef_search"] or 0, str(row["storage_engine"]))),
         "coverage": coverage,
+        "unpaired_ef_construction": unpaired,
         "qps_inversions": _crosscheck_qps_inversions(matches),
     }
 

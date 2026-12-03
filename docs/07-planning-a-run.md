@@ -169,8 +169,19 @@ Percona at M ∈ {16, 32} × `ef_construction` ∈ {200, 400, 800}, takes ann
 `ef_search` up to 640, and sets `ops.build_selection: frontier`, so the
 concurrency and filtered sections measure each engine's fastest build at
 recall 0.95 rather than its M=16 reference build. The tuned pass turns
-performance_schema off on every MySQL-family engine
-(`tests/test_e33_best_of_both.py`).
+performance_schema off on every MySQL-family engine built with it
+(`tests/test_e33_best_of_both.py`); the MariaDB images are built without the
+plugin and take no such flag (`tests/test_e34_perfschema_build.py`).
+
+**`best-of-both-20261124` measured Percona only.** Every MariaDB 12.3 server
+exited at startup on `unknown variable 'performance-schema=OFF'`, which this
+profile's PR had added to MariaDB's tuned flags, so both its ann and ops
+phases failed within seconds and the run finished in 5.7 h. Its Percona
+figures stand. Re-run under a **new** run id, not `--resume`: MariaDB's
+server flags changed, so a resume is refused as a changed resolution with
+units still to measure. Percona's ann cells are reused from the shared tree
+(only its ops pass is measured again, about 1.5 h); MariaDB's are measured
+for the first time, which is the ~2 days of this estimate.
 
 Do not run it with `--resource-pass normalized`: that pass ignores
 `resources.extras`, so Percona falls back to `ef_construction` 200 alone.

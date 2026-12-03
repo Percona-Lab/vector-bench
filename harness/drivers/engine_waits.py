@@ -43,11 +43,19 @@ def mysql_snapshot(cur: Any) -> WaitResult:
     """
     try:
         cur.execute("SELECT @@performance_schema")
+    except Exception as exc:
+        # The MariaDB images are built with -DPLUGIN_PERFSCHEMA=NO, so the
+        # variable does not exist. That is the build, not a failed read.
+        if _unknown_variable(exc):
+            return None, ("this server was built without performance_schema, "
+                          "so it keeps no wait counters")
+        return None, f"performance_schema read failed: {exc}"
+    try:
         row = cur.fetchone()
         if not row or not _truthy(row[0]):
             return None, ("performance_schema is OFF on this server, so it "
-                          "keeps no wait counters (MariaDB's default, and every "
-                          "MySQL-family engine's in the tuned pass; set "
+                          "keeps no wait counters (every MySQL-family engine "
+                          "built with it runs it OFF in the tuned pass; set "
                           "ops.server_wait_instruments to turn it on)")
         cur.execute(
             "SELECT NAME FROM performance_schema.setup_instruments "
@@ -298,6 +306,19 @@ def mongo_delta(before: Dict[str, Any], after: Dict[str, Any]) -> WaitResult:
 
 
 # -- helpers -----------------------------------------------------------------
+
+#: ER_UNKNOWN_SYSTEM_VARIABLE, the same number on MariaDB and MySQL.
+ER_UNKNOWN_SYSTEM_VARIABLE = 1193
+
+
+def _unknown_variable(exc: Exception) -> bool:
+    """The server has no such variable: by error number where the connector
+    carries one, by its message where it does not."""
+    codes = [getattr(exc, "errno", None)] + list(exc.args[:1])
+    return (any(isinstance(c, int) and c == ER_UNKNOWN_SYSTEM_VARIABLE
+                for c in codes)
+            or "unknown system variable" in str(exc).lower())
+
 
 def _truthy(value: Any) -> bool:
     return str(value).strip().upper() in ("1", "ON", "TRUE", "YES")

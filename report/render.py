@@ -1461,9 +1461,7 @@ def _headline_tables(summary: Dict[str, Any]) -> str:
                 "A frontier reports the fastest configuration at or above the "
                 "floor, and that configuration is frequently well above it, so two "
                 "columns showing the same number are one measurement winning both "
-                "— not a missing one. MariaDB reads the same at 0.90 and 0.95 "
-                "because its fastest setting already returns 0.956, with three "
-                "slower measurements in between._\n"
+                "— not a missing one._\n"
                 "\n_A **†** marks a figure the engine has no measurement for at that "
                 "floor: every configuration swept returned recall above it, so the "
                 "number shown is its throughput at the higher recall printed beside "
@@ -3575,6 +3573,50 @@ CROSSCHECK_UNMATCHED_AXIS_MARK = "°"
 CROSSCHECK_FAIL_MARK = "✗"
 
 
+def _unpaired_efc_section(unpaired: List[Dict[str, Any]]) -> str:
+    """Points every other axis paired and `ef_construction` kept apart.
+
+    One row per build, with its `ef_search` values joined, so a sweep does
+    not print seven near-identical lines.
+    """
+    def efc(values):
+        return ", ".join("not recorded" if v is None else str(v)
+                         for v in values) or "—"
+
+    groups: Dict[tuple, List[Any]] = {}
+    for row in unpaired:
+        key = (row.get("engine"), row.get("dataset"),
+               row.get("resource_pass"), row.get("m"),
+               row.get("build_mode"), row.get("storage_engine"),
+               tuple(row.get("ann_ef_construction") or ()),
+               tuple(row.get("ops_ef_construction") or ()))
+        groups.setdefault(key, []).append(row.get("ef_search"))
+    rows = [[_label(engine or "?"), str(dataset or "?"),
+             str(rpass or "—"), str(m if m is not None else "—"),
+             str(build_mode or "—"), str(storage or "—"),
+             ", ".join(str(e) for e in sorted(
+                 x for x in efs if x is not None)) or "—",
+             efc(ann), efc(ops)]
+            for (engine, dataset, rpass, m, build_mode, storage, ann, ops),
+            efs
+            in sorted(groups.items(), key=lambda kv: str(kv[0]))]
+    return (
+        "\n#### Points not paired because the builds differ\n\n"
+        + _md_table(["Engine", "Dataset", "Pass", "M", "Build mode", "Storage",
+                     "ef_search", "ef_construction (ann)",
+                     "ef_construction (ops)"], rows)
+        + "\n_Every other matched axis agreed here. Either the ops build's "
+        "`ef_construction` is not among the recall curves' (both sides "
+        "declare one and they differ, as when the ops pass builds efC=200 "
+        "and the sweep measured only 400 and 800), or it is not recorded on "
+        "the ops side while the recall sweep offers several — Valkey's ops "
+        "pass leaves it to the server default. Either way no curve is the "
+        "same index, so none is compared: the recalls in these rows were "
+        "never set against each other, and nothing here says whether the two "
+        "paths agree._\n"
+    )
+
+
 def _consistency_section(summary: Dict[str, Any]) -> str:
     """PR 5 §5.2 item 3's "Consistency checks" section.
 
@@ -3729,7 +3771,9 @@ def _consistency_section(summary: Dict[str, Any]) -> str:
             f"for, which is a result about this framework and not about the "
             f"engine._\n"
             f"\n_Matched on engine, dataset, resource pass, M, `ef_search`, "
-            f"quantization and build mode. **Not** on storage engine: the ops "
+            f"quantization and build mode, and on `ef_construction` wherever "
+            f"both paths declare one, so an ops build is never set against "
+            f"another build's recall curve. **Not** on storage engine: the ops "
             f"harness stamps `InnoDB` on every engine from its own default "
             f"while the ann modules report `heap`, `memory` and `wiredTiger`, "
             f"so requiring equality there would empty this table for three of "
@@ -3777,8 +3821,14 @@ def _consistency_section(summary: Dict[str, Any]) -> str:
                 "M and no pair formed anyway, which means one of the other "
                 "matched axes — resource pass, `ef_search`, quantization, "
                 "build mode — disagrees between the two paths for a reason "
-                "the records do not explain._\n"
+                "the records do not explain. `ef_construction` is the "
+                "exception: the next table lists every point it alone kept "
+                "apart._\n"
             )
+
+    unpaired = consistency.get("unpaired_ef_construction") or []
+    if unpaired:
+        parts.append(_unpaired_efc_section(unpaired))
 
     if inversions:
         parts.append("\n#### Throughput order that differs between the two "
@@ -3814,6 +3864,25 @@ def _consistency_section(summary: Dict[str, Any]) -> str:
     return "".join(parts)
 
 
+def _engines_compared(manifest: Dict[str, Any],
+                      records: List[Dict[str, Any]]) -> str:
+    """The subtitle: the engines this run has records for, in label form.
+
+    It was a fixed line naming MariaDB, AliSQL and pgvector, from the
+    three-engine days, so best-of-both-20261124 -- Percona alone, after
+    MariaDB failed to start -- opened by naming three engines it never ran.
+    An engine the run asked for and has no records of is not named here;
+    the Validity section lists it as failed.
+    """
+    measured = {r.get("engine") for r in records if r.get("engine")}
+    order = list((manifest.get("engines") or {}).keys())
+    names = ([e for e in order if e in measured]
+             + sorted(measured - set(order)))
+    if not names:
+        return "No engine produced a record"
+    return " vs ".join(_label(e) for e in names)
+
+
 def render_markdown(manifest: Dict[str, Any], summary: Dict[str, Any],
                     records: List[Dict[str, Any]],
                     chart_paths: Dict[str, Dict[str, str]], title: str) -> str:
@@ -3823,7 +3892,7 @@ def render_markdown(manifest: Dict[str, Any], summary: Dict[str, Any],
 
     parts: List[str] = [
         f"# {title}\n\n",
-        f"**MariaDB vs AliSQL vs PostgreSQL + pgvector** — HNSW vector search.\n\n",
+        f"**{_engines_compared(manifest, records)}** — HNSW vector search.\n\n",
         f"- Run: `{run_id}`\n",
         f"- Started: {manifest.get('started_at', '?')} · Finished: {manifest.get('finished_at', '?')}\n",
         f"- Profile: **{profile.get('name', '?')}** — {profile.get('description', '')}\n",
@@ -3831,8 +3900,9 @@ def render_markdown(manifest: Dict[str, Any], summary: Dict[str, Any],
         f"- Records: {len(records):,}\n\n",
         "---\n\n## 1. Environment\n\n",
         "Every number below is scoped to this environment. Vector-search results do "
-        "not transfer across CPU generations, and both MariaDB MHNSW and AliSQL VIDX "
-        "select distance kernels from CPU features at runtime.\n\n",
+        "not transfer across CPU generations, and several of these engines select "
+        "their distance kernels from CPU features at runtime (`docs/05-methodology.md`, "
+        "Known asymmetries, says which).\n\n",
         _md_table(["Property", "Value"], _environment_rows(manifest)),
         "\n### Engines under test\n\n",
         _md_table(["Engine", "Tag", "Commit", "-march", "Build type"],
@@ -4774,7 +4844,7 @@ def render_html(manifest: Dict[str, Any], summary: Dict[str, Any],
 <body>
 <div class="wrap">
 <h1>{_html.escape(title)}</h1>
-<p class="sub">MariaDB vs AliSQL vs PostgreSQL + pgvector — HNSW vector search ·
+<p class="sub">{_html.escape(_engines_compared(manifest, records))} — HNSW vector search ·
 {_html.escape(str(manifest.get('started_at', '')))} → {_html.escape(str(manifest.get('finished_at', '')))}</p>
 <div class="meta">{cards_html}</div>
 {warn_html}

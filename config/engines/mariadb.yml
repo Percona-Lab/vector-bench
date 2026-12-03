@@ -83,21 +83,15 @@ server:
     - --innodb-doublewrite=0
     - --innodb-flush-method=O_DIRECT
     - --skip-log-bin
-    # OFF in the tuned pass for every MySQL-family engine -- the rationale
-    # is beside the same flag in config/engines/percona.yml.
-    - --performance-schema=OFF
-  # Opt-in, ops path only: rendered after the pass's flags when a profile
-  # sets `ops.server_wait_instruments: true` (`config.ops_wait_instruments`),
-  # and recorded in `engines_resolved` and on every record when it is.
-  # MariaDB ships performance_schema OFF, so with the key off its records
-  # carry no wait profile and say why; on, this also switches
-  # performance_schema itself on and allocates its memory. Measure the
-  # overhead in a smoke run before publishing with it on.
-  wait_instruments:
-    - --performance-schema=ON
-    - --performance-schema-instrument=wait/synch/mutex/%=ON
-    - --performance-schema-instrument=wait/synch/rwlock/%=ON
-    - --performance-schema-instrument=wait/synch/sxlock/%=ON
+    # No performance_schema flag, in any pass. This image is built with
+    # -DPLUGIN_PERFSCHEMA=NO (build.cmake_flags above), so the server has no
+    # such variable and exits 7 at startup on `--performance-schema=OFF` --
+    # which is how best-of-both-20261124 lost every MariaDB unit. Without the
+    # plugin there is nothing to switch off, so the tuned pass already runs it
+    # the way the other MySQL-family engines' OFF flag runs them. For the same
+    # reason there is no `wait_instruments` block: its records say the server
+    # keeps no wait counters. tests/test_e34_perfschema_build.py refuses either
+    # coming back while the plugin is left out of the build.
 
 # Storage engines to test. InnoDB only: MyISAM is faster on every axis we
 # measured but is not transactional, so it is not a configuration vector search
