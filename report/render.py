@@ -1461,9 +1461,7 @@ def _headline_tables(summary: Dict[str, Any]) -> str:
                 "A frontier reports the fastest configuration at or above the "
                 "floor, and that configuration is frequently well above it, so two "
                 "columns showing the same number are one measurement winning both "
-                "— not a missing one. MariaDB reads the same at 0.90 and 0.95 "
-                "because its fastest setting already returns 0.956, with three "
-                "slower measurements in between._\n"
+                "— not a missing one._\n"
                 "\n_A **†** marks a figure the engine has no measurement for at that "
                 "floor: every configuration swept returned recall above it, so the "
                 "number shown is its throughput at the higher recall printed beside "
@@ -3866,6 +3864,25 @@ def _consistency_section(summary: Dict[str, Any]) -> str:
     return "".join(parts)
 
 
+def _engines_compared(manifest: Dict[str, Any],
+                      records: List[Dict[str, Any]]) -> str:
+    """The subtitle: the engines this run has records for, in label form.
+
+    It was a fixed line naming MariaDB, AliSQL and pgvector, from the
+    three-engine days, so best-of-both-20261124 -- Percona alone, after
+    MariaDB failed to start -- opened by naming three engines it never ran.
+    An engine the run asked for and has no records of is not named here;
+    the Validity section lists it as failed.
+    """
+    measured = {r.get("engine") for r in records if r.get("engine")}
+    order = list((manifest.get("engines") or {}).keys())
+    names = ([e for e in order if e in measured]
+             + sorted(measured - set(order)))
+    if not names:
+        return "No engine produced a record"
+    return " vs ".join(_label(e) for e in names)
+
+
 def render_markdown(manifest: Dict[str, Any], summary: Dict[str, Any],
                     records: List[Dict[str, Any]],
                     chart_paths: Dict[str, Dict[str, str]], title: str) -> str:
@@ -3875,7 +3892,7 @@ def render_markdown(manifest: Dict[str, Any], summary: Dict[str, Any],
 
     parts: List[str] = [
         f"# {title}\n\n",
-        f"**MariaDB vs AliSQL vs PostgreSQL + pgvector** — HNSW vector search.\n\n",
+        f"**{_engines_compared(manifest, records)}** — HNSW vector search.\n\n",
         f"- Run: `{run_id}`\n",
         f"- Started: {manifest.get('started_at', '?')} · Finished: {manifest.get('finished_at', '?')}\n",
         f"- Profile: **{profile.get('name', '?')}** — {profile.get('description', '')}\n",
@@ -3883,8 +3900,9 @@ def render_markdown(manifest: Dict[str, Any], summary: Dict[str, Any],
         f"- Records: {len(records):,}\n\n",
         "---\n\n## 1. Environment\n\n",
         "Every number below is scoped to this environment. Vector-search results do "
-        "not transfer across CPU generations, and both MariaDB MHNSW and AliSQL VIDX "
-        "select distance kernels from CPU features at runtime.\n\n",
+        "not transfer across CPU generations, and several of these engines select "
+        "their distance kernels from CPU features at runtime (`docs/05-methodology.md`, "
+        "Known asymmetries, says which).\n\n",
         _md_table(["Property", "Value"], _environment_rows(manifest)),
         "\n### Engines under test\n\n",
         _md_table(["Engine", "Tag", "Commit", "-march", "Build type"],
@@ -4826,7 +4844,7 @@ def render_html(manifest: Dict[str, Any], summary: Dict[str, Any],
 <body>
 <div class="wrap">
 <h1>{_html.escape(title)}</h1>
-<p class="sub">MariaDB vs AliSQL vs PostgreSQL + pgvector — HNSW vector search ·
+<p class="sub">{_html.escape(_engines_compared(manifest, records))} — HNSW vector search ·
 {_html.escape(str(manifest.get('started_at', '')))} → {_html.escape(str(manifest.get('finished_at', '')))}</p>
 <div class="meta">{cards_html}</div>
 {warn_html}
