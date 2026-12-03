@@ -12,7 +12,9 @@
 #   * The tuned resource pass (config/resources/tuned.yml): every server CPU
 #     the host leaves after the client's, large caches, relaxed durability,
 #     binary log off, O_DIRECT, performance_schema off on every MySQL-family
-#     engine. `default_resource_pass: tuned` below. Do not pass
+#     engine built with it (the MariaDB images are built without the plugin,
+#     so it is already absent there -- tests/test_e34_perfschema_build.py).
+#     `default_resource_pass: tuned` below. Do not pass
 #     `--resource-pass normalized`: that pass ignores `resources.extras` by
 #     design, so Percona would fall back to ef_construction 200 alone and
 #     the run would not be this scenario.
@@ -47,7 +49,8 @@
 #     performance_schema off, and the ann tree is keyed by the pass's
 #     resources, not by server flags. Move existing tuned subtrees aside first
 #     (docs/07-planning-a-run.md, `best-of-both`).
-#   * A server wait profile. performance_schema is off for both engines here,
+#   * A server wait profile. performance_schema is off for Percona and
+#     absent from the MariaDB build,
 #     so every concurrency record carries `server_waits: null` with the
 #     reason. Turning `ops.server_wait_instruments` on would bring it back and
 #     put a timer read on every latch acquisition, in a run meant to show

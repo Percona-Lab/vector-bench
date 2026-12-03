@@ -1114,6 +1114,39 @@ class TestMySQLFamilyWaits:
         assert snap is None
         assert "performance_schema is OFF" in reason
 
+    def test_a_server_built_without_it_says_so_not_read_failed(self):
+        """The MariaDB images are built with -DPLUGIN_PERFSCHEMA=NO, so the
+        variable does not exist and the SELECT raises. Reported as a read
+        failure it looked like a fault, and the OFF wording told the reader
+        to switch on what this build cannot have."""
+        class NoPlugin(WaitCursor):
+            def execute(self, sql, params=None):
+                if "@@performance_schema" in sql:
+                    raise RuntimeError(
+                        "Unknown system variable 'performance_schema'")
+                super().execute(sql, params)
+
+        snap, reason = mysql_snapshot(NoPlugin())
+        assert snap is None
+        assert "built without performance_schema" in reason
+        assert "read failed" not in reason
+        assert "turn it on" not in reason
+
+    def test_the_missing_plugin_is_known_by_its_error_number_too(self):
+        """A connector that words the message differently still carries
+        1193 (ER_UNKNOWN_SYSTEM_VARIABLE)."""
+        class Coded(Exception):
+            errno = 1193
+
+        class NoPlugin(WaitCursor):
+            def execute(self, sql, params=None):
+                if "@@performance_schema" in sql:
+                    raise Coded("variable not found")
+                super().execute(sql, params)
+
+        snap, reason = mysql_snapshot(NoPlugin())
+        assert snap is None and "built without performance_schema" in reason
+
     def test_no_timed_wait_instrument_is_none_with_a_reason(self):
         snap, reason = mysql_snapshot(WaitCursor(timed=()))
         assert snap is None and "enabled and timed" in reason
@@ -1161,3 +1194,15 @@ class TestMySQLFamilyWaits:
         assert len(family) >= 4, family
         for cls in family:
             assert cls.wait_snapshot is not EngineDriver.wait_snapshot, cls
+
+
+def test_an_unhashable_error_argument_does_not_raise():
+    """Re-review: an odd connector's first exception argument may be a dict."""
+    class NoPlugin(WaitCursor):
+        def execute(self, sql, params=None):
+            if "@@performance_schema" in sql:
+                raise RuntimeError({"code": "x"})
+            super().execute(sql, params)
+
+    snap, reason = mysql_snapshot(NoPlugin())
+    assert snap is None and "read failed" in reason
